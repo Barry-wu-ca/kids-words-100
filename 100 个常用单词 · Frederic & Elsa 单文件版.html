@@ -319,7 +319,8 @@ ul.bullets{list-style:none;margin:8px 0 0;padding:0;font-size:18px;font-weight:7
       <li>先點 🔊 聽英式女聲發音，跟著大聲讀一次</li>
       <li>👀 一眼認整體記；🔤 拼讀慢慢拼；🧩 半拼讀拼一半、記一半</li>
       <li>點「🔤 點我拼一拼」大按鈕，會一個音一個音拼出來，字母塊逐個亮起</li>
-      <li>讀例句，再點「學會了」或「還不熟」——還不熟的會自動回來複習</li>
+      <li>讀例句，再點「學會了」或「還不熟」——兩個人每天都複習前面的 5 個詞，還不熟的會優先回來</li>
+      <li>⭐ 每天 5 個新詞 + 5 個複習，全部完成獎勵 5 顆星</li>
     </ul>
   </footer>
 </main>
@@ -443,17 +444,19 @@ var TYPE_TIP = {
   semi: "一部分拼，一部分記。"
 };
 var CHILDREN = {
-  frederic: { name: "Frederic", emoji: "⛏️", plan: "每天 5 個新詞",
+  frederic: { name: "Frederic", emoji: "⛏️", plan: "每天 5 個新詞 + 5 個複習",
               masteredIcon: "💎", notYetIcon: "🌱", learningIcon: "⛏️",
               unseenIcon: "🪨", rewardIcon: "💎" },
-  elsa: { name: "Elsa", emoji: "🌸", plan: "每天 3 個新詞 + 2 個複習",
+  elsa: { name: "Elsa", emoji: "🌸", plan: "每天 5 個新詞 + 5 個複習",
           masteredIcon: "🍎", notYetIcon: "🌿", learningIcon: "📖",
           unseenIcon: "🌸", rewardIcon: "🍎" }
 };
-/* Frederic: 5 new words a day, 還不熟 words come back for review.
-   Elsa (6): 3 new words + 2 review words a day. */
+/* Both children, same plan: 5 new words + 5 review words from the
+   words met on earlier days, every day. Finishing the day earns
+   a 5-star reward. */
 var QUOTA = { frederic: { newWords: 5, reviewWords: 5 },
-              elsa: { newWords: 3, reviewWords: 2 } };
+              elsa: { newWords: 5, reviewWords: 5 } };
+var DAILY_STARS = 5;
 var TOTAL = 100;
 
 /* ---------- local progress (this browser only, no login) ---------- */
@@ -479,31 +482,61 @@ function localDate() {
 }
 var TODAY = localDate();
 
+/* Review pool for both children: every word met before today.
+   還不熟 first, then 學習中, then 學會了; within each group the
+   longest-not-reviewed comes first, so all earlier words rotate back. */
+function reviewCandidates(child, date, exclude) {
+  var rank = { not_yet: 0, learning: 1, mastered: 2 };
+  return Object.keys(store[child].progress).map(function (k) {
+    var p = store[child].progress[k];
+    return { wordId: Number(k), status: p.s, introducedOn: p.intro, lastReviewedOn: p.last || "" };
+  }).filter(function (r) {
+    return r.introducedOn < date && !exclude[r.wordId];
+  }).sort(function (a, b) {
+    if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status];
+    if (a.lastReviewedOn !== b.lastReviewedOn) return a.lastReviewedOn < b.lastReviewedOn ? -1 : 1;
+    if (a.introducedOn !== b.introducedOn) return a.introducedOn < b.introducedOn ? -1 : 1;
+    return a.wordId - b.wordId;
+  });
+}
 function ensurePlan(child, date) {
   var cs = store[child];
-  if (cs.plans[date]) return cs.plans[date];
+  if (cs.plans[date]) {
+    /* Top up today's plan if the daily quota was raised after the plan
+       was created (e.g. Elsa 3 -> 5 new, 2 -> 5 review), so the change
+       applies today instead of tomorrow. */
+    var existing = cs.plans[date];
+    var added = false;
+    if (existing.n.length < QUOTA[child].newWords) {
+      var metExisting = {};
+      Object.keys(cs.progress).forEach(function (id) { metExisting[id] = true; });
+      for (var wid = 1; wid <= TOTAL && existing.n.length < QUOTA[child].newWords; wid++) {
+        if (!metExisting[wid] && existing.n.indexOf(wid) === -1) {
+          existing.n.push(wid);
+          cs.progress[wid] = { s: "learning", intro: date, last: "", rc: 0 };
+          added = true;
+        }
+      }
+    }
+    if (existing.r.length < QUOTA[child].reviewWords) {
+      var inPlan = {};
+      existing.n.concat(existing.r).forEach(function (id) { inPlan[id] = true; });
+      reviewCandidates(child, date, inPlan)
+        .slice(0, QUOTA[child].reviewWords - existing.r.length)
+        .forEach(function (r) { existing.r.push(r.wordId); added = true; });
+    }
+    if (added) saveStore();
+    return existing;
+  }
   var met = {};
   Object.keys(cs.progress).forEach(function (id) { met[id] = true; });
   var newIds = [];
   for (var id = 1; id <= TOTAL && newIds.length < QUOTA[child].newWords; id++) {
     if (!met[id]) newIds.push(id);
   }
-  /* Review pool: words met before today. 還不熟 first, then longest not
-     reviewed. Frederic only reviews his 還不熟 pile; Elsa always gets
-     her 2 review words once she has met some words. */
-  var candidates = Object.keys(cs.progress).map(function (k) {
-    var p = cs.progress[k];
-    return { wordId: Number(k), status: p.s, introducedOn: p.intro, lastReviewedOn: p.last || "" };
-  }).filter(function (r) {
-    return r.introducedOn < date && (child === "elsa" || r.status === "not_yet");
-  }).sort(function (a, b) {
-    var an = a.status === "not_yet" ? 0 : 1, bn = b.status === "not_yet" ? 0 : 1;
-    if (an !== bn) return an - bn;
-    if (a.lastReviewedOn !== b.lastReviewedOn) return a.lastReviewedOn < b.lastReviewedOn ? -1 : 1;
-    if (a.introducedOn !== b.introducedOn) return a.introducedOn < b.introducedOn ? -1 : 1;
-    return a.wordId - b.wordId;
-  });
-  var reviewIds = candidates.slice(0, QUOTA[child].reviewWords).map(function (r) { return r.wordId; });
+  var reviewIds = reviewCandidates(child, date, {})
+    .slice(0, QUOTA[child].reviewWords)
+    .map(function (r) { return r.wordId; });
   newIds.forEach(function (wid) {
     cs.progress[wid] = { s: "learning", intro: date, last: "", rc: 0 };
   });
@@ -985,25 +1018,36 @@ function renderToday() {
   var info = CHILDREN[child];
   var plan = ensurePlan(child, TODAY);
   var todayIds = plan.n.concat(plan.r);
-  var done = todayIds.filter(function (id) {
+  /* A new word counts once marked; a review word counts only once it
+     has actually been reviewed today (its old mark does not count). */
+  var done = plan.n.filter(function (id) {
     return (statusOf(child, id) || "learning") !== "learning";
+  }).length + plan.r.filter(function (id) {
+    var p = store[child].progress[id];
+    return p && p.last === TODAY && p.s !== "learning";
   }).length;
   var allDone = todayIds.length > 0 && done === todayIds.length;
+  var starsEarned = todayIds.length === 0 ? 0
+    : allDone ? DAILY_STARS
+    : Math.floor((done / todayIds.length) * DAILY_STARS);
   var allMet = counts(child).met >= TOTAL && plan.n.length === 0;
   var html = '<section><div class="panel today-panel">' +
     "<h1>" + info.emoji + " " + info.name + " 今日任務</h1>" +
     '<ul class="bullets">' +
     "<li>• " + info.rewardIcon + " 新詞 " + plan.n.length + " 個</li>" +
-    "<li>• 🔁 複習 " + plan.r.length + " 個</li>" +
-    "<li>• " + info.masteredIcon + " 已完成 " + done + " / " + todayIds.length + "</li></ul>" +
-    '<div class="stars" aria-hidden="true">' + todayIds.map(function (id) {
-      var isDone = (statusOf(child, id) || "learning") !== "learning";
-      return '<span' + (isDone ? "" : ' class="off"') + ">" + info.rewardIcon + "</span>";
+    "<li>• 🔁 複習前面的詞 " + plan.r.length + " 個</li>" +
+    "<li>• " + info.masteredIcon + " 已完成 " + done + " / " + todayIds.length + "</li>" +
+    "<li>• ⭐ 完成今日任務，獎勵 " + DAILY_STARS + " 顆星（已得 " +
+    starsEarned + " / " + DAILY_STARS + "）</li></ul>" +
+    '<div class="stars" role="img" aria-label="獎勵星星 ' + starsEarned +
+    " / " + DAILY_STARS + '">' +
+    [0, 1, 2, 3, 4].map(function (i) {
+      return '<span' + (i < starsEarned ? "" : ' class="off"') + ">⭐</span>";
     }).join("") + "</div></div>";
   if (allDone) {
     html += '<p class="panel theme-card banner pop-in">' +
-      (child === "frederic" ? "💎 太棒了！今日挖礦任務完成！" : "🍎 太棒了！今日收集任務完成！") +
-      "<small>明天再來學新詞，還不熟的詞會回來複習。</small></p>";
+      "⭐⭐⭐⭐⭐ 太棒了！" + info.name + " 拿到 " + DAILY_STARS + " 顆星！" +
+      "<small>明天再學 5 個新詞，也會複習前面的詞。</small></p>";
   } else if (allMet) {
     html += '<p class="panel theme-card banner">🏆 100 個詞全部學過啦！' +
       "<small>繼續複習還不熟的詞，把它們全部變成 " + info.masteredIcon + "。</small></p>";
@@ -1018,9 +1062,7 @@ function renderToday() {
       plan.r.map(function (id) { return wordCardHtml(wordById(id), true); }).join("") + "</div>";
   } else {
     html += '<p class="theme-card empty">' +
-      (child === "elsa"
-        ? "🌱 今天先學新詞，明天開始就有複習詞啦！"
-        : "🌱 沒有還不熟的詞，太厲害了！標記「還不熟」的詞會出現在這裡複習。") + "</p>";
+      "🌱 今天先學 5 個新詞，明天開始每天複習前面的 5 個詞！</p>";
   }
   viewEl.innerHTML = html + "</section>";
 }

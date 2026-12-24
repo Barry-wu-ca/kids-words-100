@@ -1,0 +1,26 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>加減法小課堂·分難度版</title>
+<style>body{font-family:system-ui;margin:0;padding:24px;text-align:center;background:#fdf6ec}button{font-size:28px;padding:16px 28px;margin:10px;border-radius:16px;border:0;cursor:pointer}.q{font-size:64px;margin:32px}.opt{background:#fff;box-shadow:0 2px 8px #0002}.fred{background:#e8f3df}.elsa{background:#fdeef5}</style>
+<h1>加減法小課堂</h1><div id="app"></div>
+<script>
+let kid=null,idx=0,stars=0,qs=[];
+const app=document.getElementById('app');
+function rnd(a,b){return Math.floor(Math.random()*(b-a+1))+a}
+function makeQs(){
+ qs=[];
+ if(kid==='Frederic'){for(let i=0;i<5;i++){let a=rnd(21,99),b=rnd(21,99),op=Math.random()<.5?'+':'-';if(op==='+'&&a+b>100)b=100-a;if(op==='-'&&b>a)[a,b]=[b,a];qs.push({a,b,op,ans:op==='+'?a+b:a-b})}}
+ else{for(let i=0;i<2;i++){let a=rnd(1,9),b=rnd(1,10-a);qs.push({a,b,op:'+',ans:a+b})}
+ for(let i=0;i<2;i++){let a=rnd(5,20),b=rnd(1,20),op=Math.random()<.5?'+':'-';if(op==='+'&&a+b>20)b=20-a;if(op==='-'&&b>a)[a,b]=[b,a];qs.push({a,b,op,ans:op==='+'?a+b:a-b})}
+ let a=rnd(21,49),b=rnd(1,50-a);qs.push({a,b,op:'+',ans:a+b,hint:'圖示：先數到 '+a+'，再往後數 '+b+' 步'})}
+}
+function home(){document.body.className='';app.innerHTML='<p style="font-size:24px">選人開始，每天5題</p><button onclick="start(\'Frederic\')">Frederic</button><button onclick="start(\'Elsa\')">Elsa</button>'}
+function start(k){kid=k;idx=0;stars=0;makeQs();document.body.className=k==='Frederic'?'fred':'elsa';show()}
+function show(){
+ if(idx>=qs.length){let s=JSON.parse(localStorage.getItem('math-'+kid)||'{"days":0,"stars":0}');s.days++;s.stars+=stars;localStorage.setItem('math-'+kid,JSON.stringify(s));
+ app.innerHTML='<div class="q">'+'⭐'.repeat(stars)+'</div><p style="font-size:28px">'+kid+' 今天完成！累計 '+s.days+' 天、'+s.stars+' 顆星</p><button onclick="home()">回首頁</button>';return}
+ let q=qs[idx],opts=new Set([q.ans]);while(opts.size<3){let v=q.ans+rnd(-10,10);if(v>=0&&v<=100)opts.add(v)}
+ app.innerHTML='<p style="font-size:22px">'+kid+' · 第 '+(idx+1)+' / 5 題 · '+'⭐'.repeat(stars)+'</p><div class="q">'+q.a+' '+q.op+' '+q.b+' = ?</div>'+(q.hint?'<p style="font-size:20px">'+q.hint+'</p>':'')+[...opts].sort(()=>Math.random()-.5).map(v=>'<button class="opt" onclick="ans('+v+')">'+v+'</button>').join('');
+}
+function ans(v){let q=qs[idx];if(v===q.ans){stars++;idx++;show()}else{let w=JSON.parse(localStorage.getItem('math-wrong-'+kid)||'[]');w.push(q);localStorage.setItem('math-wrong-'+kid,JSON.stringify(w));alert('再想想，正確答案是 '+q.ans);idx++;show()}}
+home();
+</script></html>
